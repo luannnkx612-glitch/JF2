@@ -96,12 +96,13 @@ PLAYER = dict(skin=SK, arm=SK, torso=SK, pants=(6, 7, 8), pants_back=(7, 8, 8), 
 ENEMY = dict(skin=SK, arm=(4, 5, 6), torso=(4, 5, 6), pants=(5, 6, 6), pants_back=(6, 6, 6), boots=(8, 8, 8), head=(9, 7, 7), gun=(9, 10, 11),
              belt=6, buckle=9, eye=14, tail=False)
 
-def figure(cv, col, mode, phase=0.0, aim=0.0, bob=0.0):
-    if mode == "prone":
-        cv.capsule((2, 27), (9, 27), 2.0, 2.4, col["pants"]); cv.capsule((7, 26), (15, 26.5), 2.8, 3.0, col["torso"])
-        cv.ellipse(1.5, 28, 2.4, 1.6, col["boots"])
+def figure(cv, col, mode, phase=0.0, aim=0.0, bob=0.0, blink=False):
+    if mode in ("prone", "crawl"):
+        w = (1.0 if int(phase * 2 / math.pi) % 2 else -1.0) if mode == "crawl" else 0.0
+        cv.capsule((2, 27 + w * 0.6), (9, 27), 2.0, 2.4, col["pants"]); cv.capsule((7, 26), (15, 26.5), 2.8, 3.0, col["torso"])
+        cv.ellipse(1.5, 28 + w * 0.6, 2.4, 1.6, col["boots"])
         cv.rect(8, 28, 9, 29, col["belt"])
-        cv.ellipse(18.5, 25.5, 3.2, 3.1, col["skin"]); cv.rect(16, 23, 21, 24, col["head"][1])
+        cv.ellipse(18.5, 25.5 - (w < 0) * 0.6, 3.2, 3.1, col["skin"]); cv.rect(16, 23, 21, 24, col["head"][1])
         if col["tail"]: cv.capsule((16, 24), (12, 24.5), 0.8, 0.8, col["head"])
         cv.put(20, 25, col["eye"])
         cv.capsule((15, 27.5), (23.5, 27.2), 1.3, 1.1, col["gun"])
@@ -130,70 +131,73 @@ def figure(cv, col, mode, phase=0.0, aim=0.0, bob=0.0):
             for x in range(24):
                 if px[x, y]: cv.put(x, y + 4, px[x, y])
         return
-    lean = 1.2 if mode == "run" else 0.0
-    hip = (12.0, 18.0 + bob * 0.5)
-    legs = []
-    if mode == "stand":
-        legs = [((9.5, 30.0), 1), ((15.0, 30.0), 0)]
-    else:
+    lean = 0.0; hip = (12.0, 18.0 + bob * 0.5); legs = []
+    def gait(stride, lift):
+        out = []
         for k, back in ((0, 0), (math.pi, 1)):
             s_, c_ = math.sin(phase + k), math.cos(phase + k)
-            legs.append(((12 + 6.5 * s_, 30.0 - 5.5 * max(0.0, c_)), back))
-        legs.sort(key=lambda L: -L[1])
-    for foot, back in legs[:1]:
-        pass
-    sh = (12 + lean, 10.5 + bob)
+            out.append(((12 + stride * s_, 30.0 - lift * max(0.0, c_)), back))
+        out.sort(key=lambda L: -L[1]); return out
+    if mode == "stand":   legs = [((9.5, 30.0), 1), ((15.0, 30.0), 0)]
+    elif mode == "run":   lean = 1.2; legs = gait(6.5, 5.5)
+    elif mode == "walk":  lean = 0.5; legs = gait(4.2, 3.2)
+    elif mode == "skid":  lean = -1.8; hip = (11.0, 18.5); legs = [((6.5, 29.5), 1), ((16.5, 30.0), 0)]
+    elif mode == "land":  lean = 1.4; hip = (12.0, 22.5); legs = [((7.5, 30.0), 1), ((17.0, 30.0), 0)]
+    elif mode == "fall":  hip = (12.0, 17.5); legs = [((9.0, 27.5), 1), ((15.5, 26.0), 0)]; aim = 35 if aim == 0 else aim
+    sh = (hip[0] + lean, hip[1] - 7.5 + bob * 0.5)
     ca, sa = math.cos(math.radians(aim)), -math.sin(math.radians(aim))
-    # rear leg / rear arm first
     for foot, back in legs:
         if not back: continue
         kn = ik(hip, foot); cv.capsule(hip, kn, 2.6, 2.1, col["pants_back"]); cv.capsule(kn, foot, 2.1, 1.7, col["pants_back"])
         cv.ellipse(foot[0] + 1, foot[1] - 0.5, 2.8, 1.7, col["boots"])
     grip = (sh[0] + ca * 6.0, sh[1] + sa * 6.0 + 0.5)
     cv.capsule((sh[0] - 1, sh[1] + 1), (grip[0], grip[1]), 1.5, 1.4, col["arm"] if col["arm"] != SK else (3, 3, 3))
-    # torso
     cv.capsule(hip, sh, 3.4, 3.9, col["torso"])
     cv.rect(hip[0] - 3.5, hip[1] - 1.2, hip[0] + 3.5, hip[1] + 0.2, col["belt"]); cv.put(int(hip[0]), int(hip[1] - 1), col["buckle"])
-    # head
     hx, hy = sh[0] + 0.6, sh[1] - 4.6
     cv.ellipse(hx, hy, 3.3, 3.5, col["skin"])
     if col["tail"]:
         cv.rect(hx - 3.2, hy - 2.4, hx + 3.2, hy - 1.0, col["head"][1]); cv.put(int(hx - 3), int(hy - 2), col["head"][0])
-        sway = math.sin(phase * 2) * 0.9 if mode == "run" else 0.0
+        sway = math.sin(phase * 2) * 0.9 if mode in ("run", "walk") else (1.2 if mode == "skid" else 0.0)
+        if mode == "fall": sway = -1.5
         cv.capsule((hx - 3, hy - 1.7), (hx - 7.5, hy - 0.7 + sway), 1.0, 0.7, col["head"])
         cv.capsule((hx - 3, hy - 1.2), (hx - 6.5, hy + 1.2 + sway), 0.9, 0.6, (5, 5, 5))
     else:
         cv.ellipse(hx - 0.2, hy - 1.3, 3.8, 2.7, col["head"]); cv.rect(hx - 3.5, hy - 0.6, hx + 3.8, hy - 0.2, col["head"][2])
-    cv.put(int(hx + 1.8), int(hy - 0.1), col["eye"]); cv.put(int(hx + 3.0), int(hy + 1.0), col["skin"][2])
-    # front leg
+    cv.put(int(hx + 1.8), int(hy - 0.1), col["skin"][1] if blink else col["eye"]); cv.put(int(hx + 3.0), int(hy + 1.0), col["skin"][2])
     for foot, back in legs:
         if back: continue
         kn = ik(hip, foot); cv.capsule(hip, kn, 2.7, 2.2, col["pants"]); cv.capsule(kn, foot, 2.2, 1.8, col["pants"])
         cv.ellipse(foot[0] + 1, foot[1] - 0.5, 2.9, 1.8, col["boots"])
-    # gun + front arm
     muz = (sh[0] + ca * 11.0, sh[1] + sa * 11.0 + 0.5)
     base = (sh[0] + ca * 1.5, sh[1] + sa * 1.5 + 0.8)
     cv.capsule(base, muz, 1.5, 1.2, col["gun"])
-    cv.capsule((sh[0] + ca * 8.5, sh[1] + sa * 8.5 + 0.5), muz, 0.9, 0.9, (11, 11, 11) if col["gun"][0] == 9 else (11, 11, 11))
-    elbow = (sh[0] + ca * 3 - sa * 1.2 * 0 , sh[1] + sa * 3 + 2.0)
+    cv.capsule((sh[0] + ca * 8.5, sh[1] + sa * 8.5 + 0.5), muz, 0.9, 0.9, (11, 11, 11))
+    elbow = (sh[0] + ca * 3, sh[1] + sa * 3 + 2.0)
     cv.capsule((sh[0], sh[1] + 0.5), elbow, 1.7, 1.5, col["arm"]); cv.capsule(elbow, grip, 1.5, 1.4, col["arm"])
     cv.ellipse(grip[0], grip[1], 1.4, 1.4, col["skin"])
 
 def make_player():
-    im = Image.new("P", (144, 256), 0); im.putpalette(P(PLY))
+    im = Image.new("P", (144, 416), 0); im.putpalette(P(PLY))
     def cell(f, r, **kw):
         cv = Cv(24, 32); figure(cv, PLAYER, **kw); cv.outline(14); cv.blit_to(im, f * 24, r * 32)
     for f in range(6):
         ph = 2 * math.pi * f / 6
         bob = 0.8 if math.cos(2 * ph) > 0.3 else 0.0
-        cell(f, 0, mode="stand", aim=0)
+        breath = (0.0, 0.0, 0.5, 0.9, 0.5, 0.0)[f]
+        cell(f, 0, mode="stand", aim=0, bob=breath, blink=(f == 4))
         cell(f, 1, mode="run", phase=ph, aim=0, bob=bob)
-        cell(f, 2, mode="stand", aim=90)
+        cell(f, 2, mode="stand", aim=90, bob=breath)
         cell(f, 3, mode="run", phase=ph, aim=45, bob=bob)
         cell(f, 4, mode="run", phase=ph, aim=-45, bob=bob)
         cell(f, 5, mode="prone")
         cell(f, 6, mode="ball", phase=(f % 4) * math.pi / 2 + 0.2)
         cell(f, 7, mode="dead", phase=min(f, 5))
+        cell(f, 8, mode="walk", phase=ph, aim=0, bob=0.0)
+        cell(f, 9, mode="skid", aim=0)
+        cell(f, 10, mode="land", aim=0)
+        cell(f, 11, mode="fall", aim=0)
+        cell(f, 12, mode="crawl", phase=ph)
     save(im, "c_player.png")
 
 def make_enemy():
@@ -202,7 +206,7 @@ def make_enemy():
         ph = 2 * math.pi * f / 6
         bob = 0.8 if math.cos(2 * ph) > 0.3 else 0.0
         cv = Cv(24, 32); figure(cv, ENEMY, "run", ph, 0, bob); cv.outline(14); cv.blit_to(im, f * 24, 0)
-        cv = Cv(24, 32); figure(cv, ENEMY, "stand", 0, 0)
+        cv = Cv(24, 32); figure(cv, ENEMY, "stand", 0, 0, bob=(0.0, 0.5, 0.9)[f % 3] if f < 3 else 0.0)
         if f >= 3:
             cv.ellipse(22.5, 9.5, 2.3, 2.3, (1, 15, 12)); cv.put(22, 9, 13)
         cv.outline(14); cv.blit_to(im, f * 24, 32)
@@ -222,18 +226,22 @@ def make_turret():
     save(im, "c_turret.png")
 
 F5 = {"S": ["###", "#..", "###", "..#", "###"], "R": ["##.", "#.#", "##.", "#.#", "#.#"],
-      "L": ["#..", "#..", "#..", "#..", "###"], "B": ["##.", "#.#", "##.", "#.#", "##."]}
+      "L": ["#..", "#..", "#..", "#..", "###"], "B": ["##.", "#.#", "##.", "#.#", "##."],
+      "W": ["#.#", "#.#", "#.#", "###", "#.#"]}
 def make_capsule():
-    im = Image.new("P", (64, 16), 0); im.putpalette(P(ENM0))
-    for f, ch in enumerate("SRLB"):
-        cv = Cv(16, 16)
-        cv.capsule((3, 8), (12, 8), 5.0, 5.0, REDG)
-        cv.rect(0, 6, 1, 9, 10); cv.rect(14, 6, 15, 9, 10); cv.rect(7, 2, 8, 3, 9)
-        for y, row in enumerate(F5[ch]):
-            for x, c in enumerate(row):
-                if c == "#": cv.put(6 + x, 5 + y, 13)
-        cv.put(4, 5, 13); cv.put(5, 4, 13)
-        cv.outline(14); cv.blit_to(im, f * 16, 0)
+    im = Image.new("P", (80, 32), 0); im.putpalette(P(ENM0))
+    for row in range(2):
+        for f, ch in enumerate("SRLBW"):
+            cv = Cv(16, 16)
+            ramp = (1, 15, 12) if ch == "W" else ((13, 15, 12) if row else REDG)
+            cv.capsule((3, 8), (12, 8), 5.0, 5.0, ramp)
+            cv.rect(0, 6, 1, 9, 10); cv.rect(14, 6, 15, 9, 10); cv.rect(7, 2, 8, 3, 9)
+            for y, rr in enumerate(F5[ch]):
+                for x, c in enumerate(rr):
+                    if c == "#": cv.put(6 + x, 5 + y, 11 if ch == "W" else 13)
+            cv.put(4, 5, 13); cv.put(5, 4, 13)
+            if row: cv.put(11, 5, 13); cv.put(12, 6, 13)
+            cv.outline(14); cv.blit_to(im, f * 16, row * 16)
     save(im, "c_capsule.png")
 
 def make_flyer():
@@ -339,6 +347,127 @@ def make_bullets():
     cv.blit_to(im, 0, 0); save(im, "c_pbul.png")
     im = Image.new("P", (8, 8), 0); im.putpalette(P(ENM0)); cv = Cv(8, 8)
     cv.ellipse(4, 4, 3, 3, (15, 12, 11)); cv.ellipse(4, 4, 1.4, 1.4, (13, 13, 13)); cv.blit_to(im, 0, 0); save(im, "c_ebul.png")
+
+def make_roller():
+    im = Image.new("P", (96, 16), 0); im.putpalette(P(ENM0))
+    for f in range(6):
+        t = Cv(16, 16)
+        for a in range(6):
+            ang = a * math.pi / 3
+            t.poly([(8 + 5 * math.cos(ang - 0.28), 8 + 5 * math.sin(ang - 0.28)), (8 + 8.2 * math.cos(ang), 8 + 8.2 * math.sin(ang)), (8 + 5 * math.cos(ang + 0.28), 8 + 5 * math.sin(ang + 0.28))], (9, 10, 11))
+        t.ellipse(8, 8, 6.3, 6.3, METAL); t.ellipse(8, 8, 2.6, 2.6, REDG); t.put(7, 7, 13)
+        t.rect(4, 4, 4, 4, 13) if False else None
+        tmp = Image.new("P", (16, 16), 0); t.blit_to(tmp, 0, 0)
+        tmp = tmp.rotate(-f * 60, resample=Image.NEAREST, center=(8, 8))
+        cv = Cv(16, 16); px = tmp.load()
+        for y in range(16):
+            for x in range(16): cv.p[y][x] = px[x, y]
+        cv.outline(14); cv.blit_to(im, f * 16, 0)
+    save(im, "c_roller.png")
+
+def make_dust():
+    im = Image.new("P", (32, 8), 0); im.putpalette(P(PLY)); cv = Cv(32, 8)
+    for f, r in enumerate((1.7, 2.6, 3.2, 3.5)):
+        ramp = (13, 10, 10) if f < 3 else (10, 11, 11)
+        cv.ellipse(f * 8 + 4, 4.5, r, r * 0.85, ramp)
+        if f >= 2:
+            for x, y in ((1, 1), (6, 2), (2, 6), (5, 6)):
+                if (x + y + f) % 2: cv.put(f * 8 + x, y, 0)
+    cv.blit_to(im, 0, 0); save(im, "c_dust.png")
+
+def make_boss3():       # gunship 48x32, frames: rotorA, rotorB, flash, dead
+    im = Image.new("P", (192, 32), 0); im.putpalette(P(ENM0))
+    for f in range(4):
+        cv = Cv(48, 32)
+        mp = (13, 9, 10) if f == 2 else ((10, 11, 11) if f == 3 else METAL)
+        dk = (13, 9, 10) if f == 2 else (10, 11, 11)
+        cv.capsule((14, 17), (1.5, 14.5), 3.4, 2.0, mp); cv.poly([(3, 16), (0, 8), (6, 9), (8, 15)], dk)
+        cv.ellipse(27, 18, 17.5, 8.5, mp); cv.rect(14, 19, 40, 19, 11)
+        cv.ellipse(38, 16.5, 7.0, 5.5, (13, 9, 10) if f != 3 else (11, 11, 11)); cv.put(35, 14, 13)
+        cv.rect(26, 7, 27, 10, 11)
+        if f in (0, 2, 3): cv.capsule((5, 5.5), (47, 5.5), 1.0, 1.0, (10, 10, 11))
+        else: cv.capsule((13, 5.5), (40, 5.5), 1.2, 1.2, (10, 10, 11)); cv.put(8, 5, 11); cv.put(44, 6, 11)
+        cv.capsule((21, 25), (31, 29.5), 2.6, 2.2, (10, 11, 11)); cv.put(32, 29, 12 if f < 2 else 11)
+        cv.capsule((13, 30), (42, 30), 0.9, 0.9, (10, 11, 11)); cv.rect(18, 26, 18, 30, 11); cv.rect(36, 26, 36, 30, 11)
+        cv.ellipse(9, 17, 2.0, 2.0, (1, 15, 12) if f < 3 else (11, 11, 11))
+        for x in (20, 25, 30): cv.put(x, 15, 12 if f < 2 else 11)
+        if f == 3:
+            for x, y in ((18, 14), (30, 12), (40, 20), (12, 22)): cv.ellipse(x, y, 2.5, 2.0, (15, 12, 11))
+        cv.outline(14); cv.blit_to(im, f * 48, 0)
+    save(im, "c_boss3.png")
+
+def make_boss4():       # alien core 32x64, frames: normal, flash, dead
+    im = Image.new("P", (96, 64), 0); im.putpalette(P(ENM0))
+    for f in range(3):
+        cv = Cv(32, 64)
+        body = (13, 9, 10) if f == 1 else ((10, 11, 11) if f == 2 else (9, 10, 11))
+        for a, b in (((7, 40), (1, 58)), ((25, 44), (31, 60)), ((12, 50), (8, 63)), ((20, 50), (24, 63))):
+            cv.capsule(a, b, 3.2, 1.4, body)
+        cv.poly([(5, 14), (9, 0), (14, 12)], (10, 11, 11)); cv.poly([(13, 12), (16, 0), (19, 12)], (10, 11, 11)); cv.poly([(18, 12), (23, 0), (27, 14)], (10, 11, 11))
+        cv.ellipse(16, 36, 14.5, 25, body)
+        for y in (24, 46, 56): cv.rect(4, y, 28, y, 11)
+        for x, y in ((6, 20), (26, 20), (5, 48), (27, 48)): cv.ellipse(x, y, 2.0, 2.0, (10, 11, 11)); cv.put(x - 1, y - 1, 13)
+        cx, cy = 16, 33
+        if f == 0:
+            cv.ellipse(cx, cy, 10, 10.5, (13, 13, 9)); cv.ellipse(cx, cy, 6.5, 8.5, REDG); cv.ellipse(cx, cy, 2.4, 5.5, (14, 14, 14)); cv.put(12, 29, 13); cv.put(13, 29, 13)
+        elif f == 1:
+            cv.ellipse(cx, cy, 10, 10.5, (13, 13, 13)); cv.ellipse(cx, cy, 6.5, 8.5, (13, 9, 10)); cv.ellipse(cx, cy, 2.4, 5.5, (13, 13, 13))
+        else:
+            cv.ellipse(cx, cy, 10, 10.5, (11, 11, 11)); cv.capsule((8, 33), (24, 33), 0.8, 0.8, (14, 14, 14))
+            for a, b in (((6, 18), (14, 30)), ((26, 40), (18, 58)), ((10, 52), (24, 56))): cv.capsule(a, b, 0.6, 0.6, (14, 14, 14))
+        cv.outline(14); cv.blit_to(im, f * 32, 0)
+    save(im, "c_boss4.png")
+
+def anim_water(f):
+    a = Cv(8, 8); b = Cv(8, 8)
+    a.rect(0, 0, 7, 7, 13)
+    for x in range(8):
+        if (x + 2 * f) % 8 < 3: a.put(x, 0, 14)
+        if (x + 2 * f + 4) % 8 < 3: a.put(x, 1, 14)
+    a.put((2 + f) % 8, 3, 3); a.put((6 - f) % 8, 4, 3); a.put((4 + 2 * f) % 8, 6, 3)
+    b.rect(0, 0, 7, 7, 13)
+    for x, y, c in (((1 + 2 * f) % 8, 2, 3), ((5 + f) % 8, 5, 14), ((6 - f) % 8, 1, 3), ((2 + 3 * f) % 8, 6, 14), ((4 - f) % 8, 3, 3)): b.put(x, y, c)
+    return [a, b]
+
+def anim_canopy(f):
+    dx = (0, 1, 0, -1)[f]
+    can = Cv(24, 16)
+    can.ellipse(12, 9, 11.5, 6.5, (8, 6, 7)); can.ellipse(7 + dx * 0.5, 6, 6.5, 4.5, (8, 6, 7)); can.ellipse(17 + dx * 0.5, 6, 6.5, 4.5, (8, 6, 7))
+    can.ellipse(12 + dx, 5, 5.5, 3.5, (8, 8, 6))
+    for x, y in ((6 + dx, 8), (16 + dx, 9), (11 - dx, 11)): can.put(x, y, 8)
+    can.outline(15)
+    out = []
+    for ry in (0, 8):
+        for rx in (0, 8, 16):
+            cv = Cv(8, 8)
+            for y in range(8):
+                for x in range(8): cv.p[y][x] = can.p[ry + y][rx + x]
+            out.append(cv)
+    return out
+
+def anim_grass(f):
+    out = []
+    for v in range(2):
+        c = Cv(8, 8)
+        c.rect(0, 1, 7, 3, 8); c.rect(0, 4, 7, 4, 6); c.rect(0, 5, 7, 7, 9)
+        for x in range(8):
+            h = (x * 5 + v * 3 + f) % 4
+            if h < 2: c.put(x, 0, 8)
+            if h == 0: c.put(x, 1, 7)
+            if (x + v + f) % 3 == 0: c.put(x, 4, 7)
+        c.rect(0, 5, 7, 5, 10)
+        px_noise(c, 5, 10, (6, 8), seed=100 + v); px_noise(c, 2, 11, (6, 8), seed=200 + v)
+        out.append(c)
+    return out
+
+def make_anim():
+    tl = []
+    for f in range(4): tl += anim_water(f)
+    for f in range(4): tl += anim_canopy(f)
+    for f in range(4): tl += anim_grass(f)
+    sheet = Image.new("P", (8 * len(tl), 8), 0); sheet.putpalette(P(ENV0))
+    for i, t in enumerate(tl): t.blit_to(sheet, 8 * i, 0)
+    save(sheet, "c_anim.png"); print("anim tiles:", len(tl))
 
 # ---------------- tileset ----------------
 TILE_NAMES = ["BLANK", "GRASS_A", "GRASS_B", "DIRT_A", "DIRT_B", "DIRT_C", "ROCK", "WTOP", "WATER", "PTOP", "PBOT", "TRUNK",
@@ -513,11 +642,11 @@ def make_logo():
 
 if __name__ == "__main__":
     make_player(); make_enemy(); make_turret(); make_capsule(); make_flyer()
-    make_boss1(); make_boss2(); make_boom(); make_bullets(); make_tiles(); make_logo()
+    make_boss1(); make_boss2(); make_boss3(); make_boss4(); make_boom(); make_bullets(); make_roller(); make_dust(); make_anim(); make_tiles(); make_logo()
     if os.environ.get("PREVIEW"):
-        names = ["c_player.png", "c_enemy.png", "c_turret.png", "c_capsule.png", "c_flyer.png", "c_boss.png", "c_boss2.png", "c_boom.png", "c_pbul.png", "c_tiles.png", "c_logo.png"]
+        names = ["c_capsule.png", "c_flyer.png", "c_boss.png", "c_boss2.png", "c_boss3.png", "c_boss4.png", "c_roller.png", "c_dust.png", "c_boom.png", "c_anim.png", "c_logo.png"]
         ims = [Image.open(os.path.join(OUT, n)).convert("RGBA") for n in names]
         W = max(i.width for i in ims); H = sum(i.height + 4 for i in ims)
         prev = Image.new("RGBA", (W, H), (70, 90, 120, 255)); y = 0
         for i in ims: prev.paste(i, (0, y), i); y += i.height + 4
-        prev = prev.resize((W * 3, H * 3), Image.NEAREST); prev.save("/tmp/preview3.png")
+        prev = prev.resize((W * 3, H * 3), Image.NEAREST); prev.save("/tmp/preview4.png")
