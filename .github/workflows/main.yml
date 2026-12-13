@@ -1,6 +1,8 @@
 name: build-rom
 on:
   push:
+    branches:
+      - main
   workflow_dispatch:
 
 jobs:
@@ -29,14 +31,15 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: assets
-      - name: Build
+      - name: Compile project
         run: |
           mkdir -p src res inc
           mv main.c src/
           mv resources.res c_*.png res/
           make -f /sgdk/makefile.gen
           cp out/rom.bin junglefury5.md
-      - uses: actions/upload-artifact@v4
+      - name: Upload the compiled ROM
+        uses: actions/upload-artifact@v2
         with:
           name: rom
           path: junglefury5.md
